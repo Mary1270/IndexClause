@@ -61,8 +61,8 @@ Locally, with Node 22, Python 3.12 and Foundry's `anvil`:
 
 ```
 npm install --ignore-scripts
-npm run test:court    # 49 tests of the court on an offline SDK stand-in
-npm run test:evm      # 52 tests: seat, keeper, proof steps, random sequences, page
+npm run test:court    # 51 tests of the court on an offline SDK stand-in
+npm run test:evm      # 53 tests: seat, keeper, proof steps, random sequences, page
 npm run test:breaks   # 71 deliberate breaks that the tests must catch
 npm run vendor        # third-party sources against their original commits
 npm run verify        # the live deployment and the proof, no key needed

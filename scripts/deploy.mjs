@@ -33,6 +33,8 @@ const step = async (name, run) => {
   return d[name];
 };
 d.network = NETWORK;
+const source = fs.readFileSync(path.join(ROOT, "contracts", "indexclause_court.py"), "utf8");
+await step("webProbe", () => new Court({ key: mainKey(), pub: gen }).probeWeb(source, ARC.rpc));
 // Addresses from another of this owner's projects can be reused, after their code and settings are checked below.
 const shared = loadJson(path.join(ROOT, "arc-hyperlane.json"), null);
 if (shared && !d.mailbox) for (const name of ["mailbox", "ism", "ismFactory", "merkleHook", "requiredHook", "mailboxInit"]) if (shared[name]) d[name] = shared[name];
@@ -47,7 +49,7 @@ await step("seat", () => create(arc, onArc, built.seat, [ARC.permit2, ARC.usdc, 
 if (!d.court) {
   const court = new Court({ key: mainKey(), pub: gen, outbox: d.outbox.address });
   if (!d.courtTx) {
-    d.courtTx = await court.deploy(fs.readFileSync(path.join(ROOT, "contracts", "indexclause_court.py"), "utf8"), [ARC.rpc, d.seat.address, d.outbox.address]);
+    d.courtTx = await court.deploy(source, [ARC.rpc, d.seat.address, d.outbox.address]);
     saveDeployment(d);
   }
   // The seat accepts a court only once, so its address is fixed only after finalization.

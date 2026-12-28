@@ -5,7 +5,7 @@ import { abi as gl } from "genlayer-js";
 import { encodeAbiParameters, encodeDeployData, encodeFunctionData, formatEther, formatGwei, parseAbi, parseAbiItem, zeroAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { ROOT, compile, sameRuntime } from "./compile.mjs";
-import { Court, PUBLISH } from "./court.mjs";
+import { Court, PUBLISH, webProbe } from "./court.mjs";
 import { ARC, GEN, NETWORK, NODE_RPC, arcClient, assertChains, genClient, json } from "./net.mjs";
 import { DISPATCH_ABI, storageUrl } from "./relay.mjs";
 import { erc20 } from "./stack.mjs";
@@ -67,6 +67,11 @@ const node = async (method, params) => (await fetch(NODE_RPC[NETWORK], { method:
 const court = new Court({ key, pub: gen, outbox: account });
 await check("fee estimate for a ruling with its external message", async () => `${formatEther((await court.fees(true)).feeValue)} GEN`);
 const code = fs.readFileSync(path.join(ROOT, "contracts", "indexclause_court.py"), "utf8");
+await check("the web probe of 1 Deploy loads in the live GenVM", async () => {
+  const { result, error } = await node("gen_getContractSchema", [{ code: Buffer.from(webProbe(code, ARC.rpc)).toString("base64") }]);
+  must(result, error?.message);
+  return Object.keys(result.methods).join(", ");
+});
 await check("the court loads in the live GenVM", async () => {
   const { result, error } = await node("gen_getContractSchema", [{ code: Buffer.from(code).toString("base64") }]);
   must(result, error?.message);
@@ -113,26 +118,19 @@ class C(gl.contract.Contract):
   const text = answer(error);
   return text.includes("probe=") ? text.slice(text.indexOf("probe=") + 6).replace(/[^\x20-\x7e]+/g, " ") : `no answer: ${error?.message?.slice(-400)} ${text.slice(0, 200)}`;
 };
-const RPCS = [...new Set([ARC.rpc, "https://rpc.drpc.testnet.arc.io", "https://rpc.blockdaemon.testnet.arc.io", "https://rpc.quicknode.testnet.arc.io", "https://rpc.testnet.arc.network", "https://rpc.drpc.testnet.arc.network"])];
-const usable = [];
-const chainCall = 'body=\'{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}\'';
-for (const url of RPCS) {
-  const out = await probe(`gl.nondet.web.request("${url}", method="POST", ${chainCall}, headers={"Content-Type": "application/json"})`);
-  const ok = out.startsWith("answer 200") && out.includes("0x4cef52");
-  if (ok) usable.push(url);
-  say(`${ok ? "PASS" : "INFO"} GenVM asks ${url}: ${out}`);
+const get = (url) => probe(`gl.nondet.web.request("${url}", method="GET", headers={"Accept": "application/json"})`);
+// The public read-only node may have no way out to the web at all. A host of GenLayer itself tells the two apart.
+const [arcOut, statOut] = await Promise.all([
+  probe(`gl.nondet.web.request("${ARC.rpc}", method="POST", body='{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}', headers={"Content-Type": "application/json"})`),
+  get("https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?format=JSON&lang=EN&geo=DE&unit=I25&coicop18=TOTAL&sinceTimePeriod=2026-01"),
+]);
+const reached = [arcOut.startsWith("answer 200") && arcOut.includes("0x4cef52"), statOut.startsWith("answer 200")];
+if (reached.every(Boolean)) say("PASS GenVM reads Arc and Eurostat");
+else {
+  const control = await get("https://test-server.genlayer.com/static/genvm/hello.html");
+  if (!reached.some(Boolean) && !control.startsWith("answer")) say("NOTE this read-only node cannot reach any website, not even GenLayer's own test server, so web access cannot be checked here. 1 Deploy checks it with the real validators before it deploys anything else.");
+  else { failed++; say(`FAIL GenVM reads Arc and Eurostat: ${arcOut.slice(0, 250)} | ${statOut.slice(0, 250)}`); }
 }
-if (!usable.includes(ARC.rpc)) {
-  say(`INFO the same with a user agent: ${await probe(`gl.nondet.web.request("${ARC.rpc}", method="POST", ${chainCall}, headers={"Content-Type": "application/json", "User-Agent": "IndexClause/1.0", "Accept": "application/json"})`)}`);
-  say(`INFO a plain GET to the same host: ${await probe(`gl.nondet.web.request("${ARC.rpc}", method="GET")`)}`);
-  say(`INFO a POST to another host: ${await probe(`gl.nondet.web.request("${GEN.rpc}", method="POST", ${chainCall}, headers={"Content-Type": "application/json"})`)}`);
-}
-await check("GenVM reads Arc", () => { must(usable.length, "no endpoint answered"); return usable.join(", "); });
-await check("GenVM reads Eurostat", async () => {
-  const out = await probe('gl.nondet.web.request(series_url("prc_hicp_minr/I25/TOTAL/DE", 1, 2026 * 12), method="GET", headers={"Accept": "application/json"})');
-  must(out.startsWith("answer 200"), out);
-  return out.slice(0, 60);
-});
 for (const [title, series] of [["archived series", "prc_hicp_midx?format=JSON&lang=EN&geo=DE&unit=I15&coicop=CP00"], ["series in force", "prc_hicp_minr?format=JSON&lang=EN&geo=DE&unit=I25&coicop18=TOTAL"], ["first releases", "prc_hicp_fpd?format=JSON&lang=EN&geo=DE&unit=I25&coicop18=TOTAL&release=FIN"]]) {
   await check(`Eurostat, ${title}`, async () => {
     const res = await fetch(`https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/${series}&sinceTimePeriod=2025-11`);

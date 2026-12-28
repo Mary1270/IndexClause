@@ -13,6 +13,32 @@ const units = () => ({
   ...(process.env.VALIDATOR_TIME_UNITS && { validatorTimeunitsAllocation: BigInt(process.env.VALIDATOR_TIME_UNITS) }),
 });
 
+/** The court's own functions with a constructor that only reads. */
+export const webProbe = (source, rpc) => `${source.slice(0, source.indexOf("class IndexClauseCourt"))}
+class WebProbe(gl.contract.Contract):
+    seen: str
+
+    def __init__(self):
+        def look():
+            try:
+                chain = int(rpc("${rpc}", "eth_chainId", []), 16)
+                series = read_series("prc_hicp_minr/I25/TOTAL/DE", 1, 2024 * 12)
+                if series is None:
+                    return "stop EUROSTAT_EMPTY"
+                return "chain " + str(chain) + ", 2024-06 " + str(series["values"].get(2024 * 12 + 5))
+            except Stop as why:
+                return "stop " + str(why)
+
+        def same(res):
+            return isinstance(res, gl.vm.Return) and res.calldata == look()
+
+        self.seen = gl.vm.run_nondet(look, same)
+
+    @gl.public.view
+    def get_seen(self) -> str:
+        return self.seen
+`;
+
 /** Writes go to the chain RPC, contract reads to the read-only GenLayer node. */
 export class Court {
   constructor({ key, address, pub, outbox }) {
@@ -54,6 +80,27 @@ export class Court {
 
   async deploy(code, args) {
     return this.tx.deployContract({ code, args, fees: Court.fields(await this.fees(false)) });
+  }
+
+  /** Lets the real validators read Arc and Eurostat once, with the court's own code, before anything else is paid for. */
+  async probeWeb(source, rpc) {
+    const hash = await this.deploy(webProbe(source, rpc), []);
+    log("web probe", hash);
+    const receipt = await this.tx.waitForDecision({ hash, interval: 10_000, retries: 180 });
+    const outcome = `${receipt.statusName} / ${receipt.txExecutionResultName}`;
+    const refuse = (why) => new Error(`The validators could not read Arc and Eurostat: ${why} (${hash}). Nothing else was deployed.`);
+    if (receipt.txExecutionResultName !== "FINISHED_WITH_RETURN" || !["ACCEPTED", "FINALIZED"].includes(receipt.statusName)) throw refuse(outcome);
+    const probe = new Court({ address: receipt.txDataDecoded?.contractAddress ?? receipt.recipient });
+    let seen;
+    for (let i = 0; seen === undefined; i++) {
+      try { seen = await probe.read("get_seen"); } catch (e) {
+        if (i >= 30) throw e;
+        await sleep(10_000);
+      }
+    }
+    log("web probe", outcome, seen);
+    if (!seen.startsWith("chain ")) throw refuse(seen);
+    return { tx: hash, seen };
   }
 
   async addressFromDeploy(hash) {
