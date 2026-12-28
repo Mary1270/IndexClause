@@ -1,0 +1,42 @@
+name: Keeper
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: How long to run
+        default: "60"
+      cli:
+        description: Relay with the official Hyperlane CLI first
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: indexclause-wallet
+  cancel-in-progress: false
+
+jobs:
+  keeper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - uses: actions/cache@v4
+        with:
+          path: build/keeper-state.json
+          key: keeper-${{ github.run_id }}
+          restore-keys: keeper-
+      - run: npm run keeper
+        env:
+          INDEXCLAUSE_PRIVATE_KEY: ${{ secrets.INDEXCLAUSE_PRIVATE_KEY }}
+          LEADER_TIME_UNITS: ${{ vars.LEADER_TIME_UNITS }}
+          VALIDATOR_TIME_UNITS: ${{ vars.VALIDATOR_TIME_UNITS }}
+          KEEPER_MINUTES: ${{ inputs.minutes }}
+          USE_HYPERLANE_CLI: ${{ inputs.cli }}

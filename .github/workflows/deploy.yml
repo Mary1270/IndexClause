@@ -1,0 +1,50 @@
+name: 1 Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      network:
+        description: GenLayer testnet
+        type: choice
+        options: [bradbury, clarke]
+        default: bradbury
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: indexclause-wallet
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      GENLAYER_NETWORK: ${{ inputs.network }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: 1 Deploy
+        env:
+          INDEXCLAUSE_PRIVATE_KEY: ${{ secrets.INDEXCLAUSE_PRIVATE_KEY }}
+          LEADER_TIME_UNITS: ${{ vars.LEADER_TIME_UNITS }}
+          VALIDATOR_TIME_UNITS: ${{ vars.VALIDATOR_TIME_UNITS }}
+        run: npm run deploy
+      - name: Save progress
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for f in deployments results hyperlane deployment.json arc-hyperlane.json; do [ -e "$f" ] && git add "$f"; done
+          git diff --cached --quiet && exit 0
+          git commit -q -m "1 Deploy on $GENLAYER_NETWORK"
+          git pull -q --rebase
+          git push -q
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" > /dev/null 2>&1 || true

@@ -1,0 +1,63 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Court logic
+        run: npm run test:court
+      - name: Third-party sources equal the original commits
+        run: npm run vendor
+      - name: Compile
+        run: npm run compile
+      - name: Every script loads
+        run: node -e "Promise.all(['court','connect','proof','relay','hyperlane-cli'].map((f) => import('./scripts/' + f + '.mjs'))).then(() => console.log('ok'))"
+      - name: Seat, keeper, proof steps and page against the unmodified Permit2 and Hyperlane
+        run: npm run test:evm
+      - name: Every deliberate break is caught
+        run: npm run test:breaks
+
+  arc-foundry:
+    # Arc's own node differs from plain anvil. This job informs and does not block.
+    name: The same tests on Arc Foundry
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Install Arc Foundry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$HOME/.local/bin" /tmp/arc
+          gh release download -R circlefin/arc-foundry -p "*x86_64*linux*.tar.gz" -D /tmp/arc
+          tar -xzf "$(ls /tmp/arc/*.tar.gz | head -1)" -C /tmp/arc
+          mv "$(find /tmp/arc -name anvil -type f | head -1)" "$HOME/.local/bin/arc-anvil"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: npm run test:evm
+        env:
+          ARC_ANVIL: arc-anvil --network arc

@@ -1,0 +1,27 @@
+name: 0 Preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      network:
+        description: GenLayer testnet
+        type: choice
+        options: [bradbury, clarke]
+        default: bradbury
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GENLAYER_NETWORK: ${{ inputs.network }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm run preflight
