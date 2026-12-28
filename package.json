@@ -1,0 +1,28 @@
+{
+  "name": "indexclause",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "compile": "node scripts/compile.mjs",
+    "vendor": "node scripts/vendor.mjs --upstream",
+    "test:court": "python3 -m unittest discover -s tests -p \"test_*.py\"",
+    "test:evm": "node --test --test-concurrency=1 tests/evm/*.test.mjs tests/page.test.mjs",
+    "test:breaks": "node tests/mutation.mjs",
+    "page": "node scripts/page.mjs",
+    "preflight": "node scripts/preflight.mjs",
+    "deploy": "node scripts/deploy.mjs",
+    "prove": "node scripts/prove.mjs",
+    "keeper": "node scripts/keeper.mjs",
+    "verify": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "genlayer-js": "2.2.0",
+    "solc-0.8.17": "npm:solc@0.8.17",
+    "solc-0.8.26": "npm:solc@0.8.26",
+    "viem": "2.29.0"
+  },
+  "devDependencies": { "esbuild": "0.25.0" }
+}
