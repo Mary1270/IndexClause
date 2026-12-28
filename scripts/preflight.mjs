@@ -93,20 +93,45 @@ class C(gl.contract.Contract):
   const expected = encodeFunctionData({ abi: [parseAbiItem(PUBLISH)], functionName: "publish", args: [ARC.id, seat, payload, seat] });
   must(result.messages?.[0]?.data?.toLowerCase() === expected.toLowerCase(), json(result.messages));
 });
-await check("GenVM reads Arc and Eurostat", async () => {
+// One request per simulated deployment, so that one refusal cannot hide the next. The contract reports the cause itself.
+const probe = async (request) => {
   const { error } = await simulate(`
 class C(gl.contract.Contract):
     a: str
 
     def __init__(self):
         def look():
-            chain = int(rpc("${ARC.rpc}", "eth_chainId", []), 16)
-            data = read_series("prc_hicp_minr/I25/TOTAL/DE", 1, 2024 * 12 + 5)
-            return str(chain) + "/" + str(data["values"][2024 * 12 + 5])
-        raise gl.vm.UserError("read=" + gl.vm.run_nondet(look, lambda r: True))
+            try:
+                res = ${request}
+                status, text = response_of(res)
+                return "answer " + str(status) + " " + text[:160]
+            except Exception as e:
+                causes, ctx = getattr(e, "causes", None), getattr(e, "ctx", None)
+                return "refused " + type(e).__name__ + " " + str(causes or e)[:120] + " " + str(ctx)[:400]
+        raise gl.vm.UserError("probe=" + gl.vm.run_nondet(look, lambda r: True))
 `);
-  must(answer(error).includes("read=5042002/"), `${error?.message} ${answer(error).slice(0, 200)}`);
-  return answer(error).match(/read=[0-9/]+/)[0];
+  const text = answer(error);
+  return text.includes("probe=") ? text.slice(text.indexOf("probe=") + 6).replace(/[^\x20-\x7e]+/g, " ") : `no answer: ${error?.message?.slice(-400)} ${text.slice(0, 200)}`;
+};
+const RPCS = [...new Set([ARC.rpc, "https://rpc.drpc.testnet.arc.io", "https://rpc.blockdaemon.testnet.arc.io", "https://rpc.quicknode.testnet.arc.io", "https://rpc.testnet.arc.network", "https://rpc.drpc.testnet.arc.network"])];
+const usable = [];
+const chainCall = 'body=\'{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}\'';
+for (const url of RPCS) {
+  const out = await probe(`gl.nondet.web.request("${url}", method="POST", ${chainCall}, headers={"Content-Type": "application/json"})`);
+  const ok = out.startsWith("answer 200") && out.includes("0x4cef52");
+  if (ok) usable.push(url);
+  say(`${ok ? "PASS" : "INFO"} GenVM asks ${url}: ${out}`);
+}
+if (!usable.includes(ARC.rpc)) {
+  say(`INFO the same with a user agent: ${await probe(`gl.nondet.web.request("${ARC.rpc}", method="POST", ${chainCall}, headers={"Content-Type": "application/json", "User-Agent": "IndexClause/1.0", "Accept": "application/json"})`)}`);
+  say(`INFO a plain GET to the same host: ${await probe(`gl.nondet.web.request("${ARC.rpc}", method="GET")`)}`);
+  say(`INFO a POST to another host: ${await probe(`gl.nondet.web.request("${GEN.rpc}", method="POST", ${chainCall}, headers={"Content-Type": "application/json"})`)}`);
+}
+await check("GenVM reads Arc", () => { must(usable.length, "no endpoint answered"); return usable.join(", "); });
+await check("GenVM reads Eurostat", async () => {
+  const out = await probe('gl.nondet.web.request(series_url("prc_hicp_minr/I25/TOTAL/DE", 1, 2026 * 12), method="GET", headers={"Accept": "application/json"})');
+  must(out.startsWith("answer 200"), out);
+  return out.slice(0, 60);
 });
 for (const [title, series] of [["archived series", "prc_hicp_midx?format=JSON&lang=EN&geo=DE&unit=I15&coicop=CP00"], ["series in force", "prc_hicp_minr?format=JSON&lang=EN&geo=DE&unit=I25&coicop18=TOTAL"], ["first releases", "prc_hicp_fpd?format=JSON&lang=EN&geo=DE&unit=I25&coicop18=TOTAL&release=FIN"]]) {
   await check(`Eurostat, ${title}`, async () => {

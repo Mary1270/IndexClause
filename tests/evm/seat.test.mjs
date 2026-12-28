@@ -482,7 +482,7 @@ test("a ruling that arrives after the next adjustment date is replaced by the ne
 // ------------------------------------------------------------------ the end
 
 test("notice ends later payments and later rulings, not the ones already due", async () => {
-  const { id, t } = await w.make({ noticePeriod: 1800 });
+  const { id, t } = await w.make({ noticePeriod: 1860 });
   await w.passTo(t.firstPaymentAt);
   await w.refuses(w.run(w.stranger, "giveNotice", [id]), "NotParty");
   await w.run(w.payer, "giveNotice", [id]);
@@ -495,6 +495,18 @@ test("notice ends later payments and later rulings, not the ones already due", a
   await w.run(w.payee, "collect", [id, 1n]);
   assert.equal(await w.read(w.seat, "paymentState", [id, 2n]), 4);
   await w.refuses(w.run(w.payee, "collect", [id, 2n]), "NotNow");
+});
+
+test("a payment due in the very second the agreement ends is cancelled", async () => {
+  const { id, t } = await w.make({ noticePeriod: 1700 });
+  await w.passTo(t.firstPaymentAt);
+  // Arc can put several blocks in one second, so the exact second is set here and not left to the node.
+  await w.arc.test.setNextBlockTimestamp({ timestamp: BigInt(t.firstPaymentAt + 100) });
+  await w.run(w.payer, "giveNotice", [id]);
+  assert.equal(Number((await w.state(id)).a.endAt), t.firstPaymentAt + t.interval);
+  await w.passTo(t.firstPaymentAt + t.interval);
+  assert.equal(await w.read(w.seat, "paymentState", [id, 0n]), 1);
+  assert.equal(await w.read(w.seat, "paymentState", [id, 1n]), 4);
 });
 
 test("lists are newest first and give the full count", async () => {
